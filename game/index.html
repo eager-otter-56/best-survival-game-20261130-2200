@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EMBERWAKE — One Night on Ashen Isle</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #101623; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; }
+  #wrap { position: relative; width: 1280px; height: 800px; max-width: 100vw; max-height: 100vh; }
+  canvas { width: 100%; height: 100%; display: block; background: #5d8a46; image-rendering: auto; }
+  #test-results { display: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="800"></canvas>
+</div>
+<pre id="test-results"></pre>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

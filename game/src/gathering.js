@@ -1,60 +1,95 @@
-// gathering.js — harvesting nodes and the inventory. One clear job: turn
-// "press E near a node" into resources, floating labels, and a hotbar.
-import { CONFIG, SLOT_ORDER } from './config.js';
-import { nearestNode, nodeYield, nodeLabel } from './world.js';
+// gathering.js — the inventory (six slots, counts, selection) and harvesting:
+// walk up to a pine, a berry thicket, a rock or a reed bed, work it, and the isle
+// pays out with a floating "+3 WOOD" that nobody can miss.
+
+import { ITEMS, MEAL_SLOT, BERRY_HUNGER, MEAL_HUNGER, COOK_COST, PLAYER } from './config.js';
+import { NODE_KINDS, nearestNode } from './world.js';
+import { addLabel, burst } from './effects.js';
+import { feedPlayer } from './player.js';
 
 export function createInventory() {
-  const inv = { wood: 0, stone: 0, berries: 0, fibre: 0, torch: 0, meal: 0, selected: 0 };
+  const inv = { counts: {}, selected: 1 };
+  for (const it of ITEMS) inv.counts[it.id] = 0;
   return inv;
 }
-export function invCount(inv, item) { return inv[item] || 0; }
-export function invHas(inv, cost) {
-  return Object.entries(cost).every(([k, v]) => (inv[k] || 0) >= v);
+
+export function itemBySlot(slot) {
+  return ITEMS.find((it) => it.slot === slot) || ITEMS[0];
 }
-export function invSpend(inv, cost) {
-  if (!invHas(inv, cost)) return false;
-  for (const [k, v] of Object.entries(cost)) inv[k] -= v;
+
+export function selectedItem(inv) {
+  return itemBySlot(inv.selected);
+}
+
+export function addItem(inv, id, n) {
+  inv.counts[id] = (inv.counts[id] || 0) + n;
+}
+
+export function spendItems(inv, cost) {
+  for (const id of Object.keys(cost)) if ((inv.counts[id] || 0) < cost[id]) return false;
+  for (const id of Object.keys(cost)) inv.counts[id] -= cost[id];
   return true;
 }
 
-export function createLabels() { return []; }
-export function addLabel(labels, x, y, text, color) {
-  labels.push({ x, y, text, color: color || '#ffe9a8', t: 0, life: 1.4 });
-}
-export function updateLabels(labels, dt) {
-  for (const l of labels) { l.t += dt; l.y -= 34 * dt; }
-  return labels.filter((l) => l.t < l.life);
+export function canAfford(inv, cost) {
+  return Object.keys(cost).every((id) => (inv.counts[id] || 0) >= cost[id]);
 }
 
-export function updateGathering(G, dt) {
-  const p = G.player, input = G.input;
-  if (p.dead || G.state !== 'play') return;
-  const node = nearestNode(G.world, p.x, p.y, CONFIG.gatherRange);
-  G.nearNode = node;
-  if (node && (input.down('KeyE'))) {
-    if (p.gatherTarget !== node) { p.gatherTarget = node; p.gatherProgress = 0; }
-    p.gatherProgress += dt;
-    p.chopTimer = Math.max(p.chopTimer, 0.12);
-    if (p.gatherProgress >= CONFIG.gatherTime) {
-      p.gatherProgress = 0;
-      const item = nodeYield(node.type);
-      G.inv[item] += CONFIG.gatherYield;
-      node.hits++;
-      if (node.hits >= node.maxHits) node.depleted = true;
-      addLabel(G.labels, node.x, node.y - 70, `+${CONFIG.gatherYield} ${item.toUpperCase()}`, '#ffe9a8');
-      G.audio.chop();
-      G.stats.gathered++;
-    }
-  } else {
-    p.gatherTarget = null; p.gatherProgress = 0;
+/** One gather press: chip the nearest node in range; a depleted node pays out. */
+export function tryGather(state) {
+  const { world, player, inventory, fx } = state;
+  const node = nearestNode(world, player.x, player.y, PLAYER.gatherRange);
+  if (!node) return false;
+  player.gatherTime = PLAYER.gatherSeconds;
+  player.facing = node.x >= player.x ? 1 : -1;
+  node.hits -= 1;
+  burst(fx, node.x, node.y - 14, {
+    count: 7,
+    color: node.kind === 'pine' ? '#a4713a' : node.kind === 'berry' ? '#c93b57' : node.kind === 'rock' ? '#c7ccd4' : '#d8c95e',
+    speed: 120, size: 3.4, life: 0.45, gravity: 300,
+  });
+  state.audio.chop();
+  if (node.hits <= 0) {
+    const spec = NODE_KINDS[node.kind];
+    addItem(inventory, spec.item, spec.amount);
+    addLabel(fx, node.x, node.y - 56, `+${spec.amount} ${spec.label}`, '#ffe9a8');
+    state.audio.pickup();
   }
-  // Mouse click on a node walks the chop too (click = gather when close).
-  if (input.clicked && node && !G.buildMode) {
-    p.gatherTarget = node; p.gatherProgress = CONFIG.gatherTime * 0.4;
-  }
+  return true;
 }
 
-export function gatherHint(node) {
-  if (!node) return '';
-  return `E — GATHER ${nodeLabel(node.type)}`;
+/** Eat whatever food is in the selected slot. The meal is slot 6, berries slot 3. */
+export function eatSelected(state) {
+  const { player, inventory, fx } = state;
+  const slot = inventory.selected;
+  if (slot === MEAL_SLOT && inventory.counts.meal > 0) {
+    inventory.counts.meal -= 1;
+    const gained = feedPlayer(player, MEAL_HUNGER);
+    addLabel(fx, player.x, player.y - 74, `+${Math.round(gained)} HUNGER`, '#ffd23e');
+    state.audio.eat();
+    return true;
+  }
+  if (slot === 3 && inventory.counts.berry > 0) {
+    inventory.counts.berry -= 1;
+    const gained = feedPlayer(player, BERRY_HUNGER);
+    addLabel(fx, player.x, player.y - 74, `+${Math.round(gained)} HUNGER`, '#ff9db0');
+    state.audio.eat();
+    return true;
+  }
+  return false;
+}
+
+/** Cook berries into a meal at a campfire: food now, or safety later — a choice. */
+export function tryCook(state) {
+  const { world, player, inventory, fx } = state;
+  let nearFire = false;
+  for (const s of world.structures) {
+    if (s.kind === 'campfire' && Math.hypot(s.x - player.x, s.y - player.y) < 120) nearFire = true;
+  }
+  if (!nearFire) return false;
+  if (!spendItems(inventory, COOK_COST)) return false;
+  addItem(inventory, 'meal', 1);
+  addLabel(fx, player.x, player.y - 74, '+1 COOKED MEAL', '#ffd23e');
+  state.audio.cook();
+  return true;
 }

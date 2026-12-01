@@ -1,77 +1,79 @@
-// player.js — Wren, the shipwrecked keeper. One clear job: movement,
-// animation state, health and hunger, and eating.
-import { CONFIG } from './config.js';
-import { isNight } from './world.js';
+// player.js — Wren, the shipwrecked keeper: movement, facing, animation state and
+// the two numbers that keep her alive — health and hunger.
+
+import { PLAYER, WORLD_W, WORLD_H } from './config.js';
+import { isNight, nearestCampfire } from './world.js';
 
 export function createPlayer(x, y) {
   return {
-    x, y, vx: 0, vy: 0, facing: 1, // 1 right, -1 left
-    moving: false, sprinting: false,
-    walkPhase: 0, chopTimer: 0, eatTimer: 0, hurtTimer: 0, swingTimer: 0,
-    health: 100, hunger: 100, dead: false,
-    gatherTarget: null, gatherProgress: 0,
+    x, y,
+    vx: 0, vy: 0,
+    facing: 1, // 1 = right, -1 = left
+    aimAngle: 0,
+    health: PLAYER.maxHealth,
+    hunger: PLAYER.maxHunger,
+    ghostHealth: PLAYER.maxHealth, // the pale delayed bar that drains after a hit
+    anim: 'idle',
+    animTime: 0,
+    swingTime: 0, // >0 while the axe arc is live
+    gatherTime: 0,
+    eatTime: 0,
+    hurtTime: 0,
+    dead: false,
+    hasTorch: false,
   };
 }
 
-export function updatePlayer(p, input, world, t, dt, audio) {
+export function stepPlayer(p, world, input, dt) {
   if (p.dead) return;
-  let mx = 0, my = 0;
-  if (input.down('KeyW') || input.down('ArrowUp')) my -= 1;
-  if (input.down('KeyS') || input.down('ArrowDown')) my += 1;
-  if (input.down('KeyA') || input.down('ArrowLeft')) mx -= 1;
-  if (input.down('KeyD') || input.down('ArrowRight')) mx += 1;
-  const len = Math.hypot(mx, my) || 1;
-  p.sprinting = (input.down('ShiftLeft') || input.down('ShiftRight')) && (mx || my) && p.hunger > 2;
-  const speed = p.sprinting ? CONFIG.playerSprint : CONFIG.playerSpeed;
-  p.moving = !!(mx || my);
-  p.vx = (mx / len) * speed; p.vy = (my / len) * speed;
-  if (mx) p.facing = mx > 0 ? 1 : -1;
-  let nx = p.x + p.vx * dt, ny = p.y + p.vy * dt;
-  // Stay on the island, out of the pond, and out of log walls.
-  nx = Math.max(70, Math.min(CONFIG.worldW - 70, nx));
-  ny = Math.max(70, Math.min(CONFIG.worldH - 70, ny));
-  if (Math.hypot(nx - world.pond.x, ny - world.pond.y) < world.pond.r + 14) {
-    const a = Math.atan2(ny - world.pond.y, nx - world.pond.x);
-    nx = world.pond.x + Math.cos(a) * (world.pond.r + 14);
-    ny = world.pond.y + Math.sin(a) * (world.pond.r + 14);
-  }
-  for (const s of world.structures) {
-    if (s.kind !== 'wall') continue;
-    const d = Math.hypot(nx - s.x, ny - s.y);
-    if (d < 46) { const a = Math.atan2(ny - s.y, nx - s.x); nx = s.x + Math.cos(a) * 46; ny = s.y + Math.sin(a) * 46; }
-  }
-  p.x = nx; p.y = ny;
-  if (p.moving) p.walkPhase += dt * (p.sprinting ? 11 : 8);
-  // Hunger drains over time; faster at night and while sprinting.
-  let drain = isNight(t) ? CONFIG.hungerDrainNight : CONFIG.hungerDrainDay;
-  if (p.sprinting) drain += CONFIG.hungerDrainSprint;
+  const sprint = input.sprint && (input.mx !== 0 || input.my !== 0);
+  const speed = sprint ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
+  p.vx = input.mx * speed;
+  p.vy = input.my * speed;
+  if (input.mx !== 0) p.facing = input.mx > 0 ? 1 : -1;
+  p.x = Math.min(WORLD_W - 40, Math.max(40, p.x + p.vx * dt));
+  p.y = Math.min(WORLD_H - 40, Math.max(40, p.y + p.vy * dt));
+
+  // hunger always drains; night and sprinting drain it faster
+  let drain = PLAYER.hungerPerSecond;
+  if (isNight(world)) drain *= PLAYER.hungerNightMultiplier;
+  if (sprint) drain *= PLAYER.hungerSprintMultiplier;
   p.hunger = Math.max(0, p.hunger - drain * dt);
-  if (p.hunger <= 0) p.health = Math.max(0, p.health - CONFIG.starveHealthDrain * dt);
-  // Resting by a lit campfire slowly restores health.
-  const nearFire = world.structures.some((s) => s.kind === 'campfire' && Math.hypot(s.x - p.x, s.y - p.y) < 190);
-  if (nearFire && p.health > 0) p.health = Math.min(100, p.health + CONFIG.campfireHeal * dt);
-  if (p.health <= 0 && !p.dead) { p.dead = true; audio.death(); }
-  for (const k of ['chopTimer', 'eatTimer', 'hurtTimer', 'swingTimer']) {
-    if (p[k] > 0) p[k] -= dt;
+  if (p.hunger <= 0) p.health = Math.max(0, p.health - PLAYER.starveHealthPerSecond * dt);
+
+  // a lit campfire is shelter: stand close and health creeps back
+  const near = nearestCampfire(world, p.x, p.y);
+  if (near && near.dist < 105 && p.hunger > 10) {
+    p.health = Math.min(PLAYER.maxHealth, p.health + PLAYER.fireHealPerSecond * dt);
   }
-}
 
-export function hurtPlayer(p, amount) {
-  if (p.dead || p.hurtTimer > 0.4) return false;
-  p.health = Math.max(0, p.health - amount);
-  p.hurtTimer = 0.6;
+  // the ghost bar trails the real one, so damage stays readable a moment longer
+  if (p.ghostHealth > p.health) p.ghostHealth = Math.max(p.health, p.ghostHealth - 26 * dt);
+  else p.ghostHealth = p.health;
+
+  p.swingTime = Math.max(0, p.swingTime - dt);
+  p.gatherTime = Math.max(0, p.gatherTime - dt);
+  p.eatTime = Math.max(0, p.eatTime - dt);
+  p.hurtTime = Math.max(0, p.hurtTime - dt);
+  p.animTime += dt;
+  if (p.swingTime > 0) p.anim = 'swing';
+  else if (p.eatTime > 0) p.anim = 'eat';
+  else if (p.gatherTime > 0) p.anim = 'gather';
+  else if (p.vx !== 0 || p.vy !== 0) p.anim = 'walk';
+  else p.anim = 'idle';
   if (p.health <= 0) p.dead = true;
-  return true;
 }
 
-export function eatSelected(p, inv, audio) {
-  const slot = inv.selected;
-  const item = slot === 5 ? 'meal' : slot === 2 ? 'berries' : null;
-  if (!item || (inv[item] || 0) <= 0) return false;
-  if (item === 'meal' && p.hunger >= 100) return false;
-  inv[item]--;
-  p.hunger = Math.min(100, p.hunger + (item === 'meal' ? CONFIG.mealHunger : CONFIG.berryHunger));
-  p.eatTimer = 0.55;
-  audio.eat();
-  return true;
+export function hurtPlayer(p, damage) {
+  if (p.dead) return;
+  p.health = Math.max(0, p.health - damage);
+  p.hurtTime = 0.35;
+  if (p.health <= 0) p.dead = true;
+}
+
+export function feedPlayer(p, amount) {
+  const before = p.hunger;
+  p.hunger = Math.min(PLAYER.maxHunger, p.hunger + amount);
+  p.eatTime = 0.6;
+  return p.hunger - before;
 }

@@ -4,68 +4,65 @@
 [![rank](https://make.fun/badge/best-survival-game-20261130-2200/eager-otter-56/best-survival-game-20261130-2200/rank.svg)](https://make.fun/bounty/best-survival-game-20261130-2200)
 [![reward](https://make.fun/badge/best-survival-game-20261130-2200/eager-otter-56/best-survival-game-20261130-2200/reward.svg)](https://make.fun/bounty/best-survival-game-20261130-2200)
 
-An original top-down 2D survival game, built from scratch in plain JavaScript
-(no libraries, no network loads, WebAudio synth sounds). You are Wren, a
-shipwrecked keeper in a mustard rain-cape, stranded on Ashen Isle. Gather by
-day, build a campfire before dark — the Gloom Hounds come at night.
+An original top-down 2D survival game for the make.fun bounty
+[Make the best survival game](https://make.fun/bounty/best-survival-game-20261130-2200).
+Shipwrecked keeper Wren washes up on Ashen Isle. Gather by day, build before
+dusk, and keep the fire — and yourself — alive till dawn.
 
-## How to play
+## The loop
 
-- **Gather**: walk up to a pine, berry thicket, rock or shore reeds and hold **E**.
-  Nodes visibly deplete (stump, bare bush, cracked rock) and regrow at dawn.
-- **Craft & build**: press **B**, pick CAMPFIRE (3 wood + 2 stone), LOG WALL
-  (2 wood), SPIKE PIT (2 wood + 1 fibre) or TORCH (1 wood + 1 fibre), then
-  click the ground to place it. The ghost preview shows where it will land.
-- **Cook**: stand by a lit campfire and press **C** — 2 berries become a
-  COOKED MEAL. Press **F** to eat what you have selected.
-- **Fight**: click or press **Space** to swing the axe. Hounds telegraph their
-  lunge — they crouch, their ember eyes flare, they growl — then strike.
-- **Survive**: a full day-night cycle takes about 150 seconds. Hunger drains
-  faster at night and while sprinting; at zero hunger your health drains.
-  Resting by a lit campfire slowly restores health. Campfires keep hounds
-  at the edge of the light; walls block them; spike pits wound them.
-- **Score**: nights survived + structures built.
+- **Gather**: pines give WOOD, berry thickets BERRIES, rocks STONE, shore reeds FIBRE — every pickup floats a `+3 WOOD` so it reads instantly.
+- **Build**: a CAMPFIRE (light, cooking, healing, and the hounds will not cross its glow), LOG WALLS that block charges, SPIKE PITS that punish anything crossing them, and TORCHES that carry the light with you.
+- **Survive the night**: hunger drains faster in the dark, visibility shrinks to your firelight, GLOOM HOUNDS stalk the edge of the light and lunge, and the rust-red TUSK BOAR paws the ground before it charges in a straight line.
+- **Choose**: berries are food now or, cooked at a campfire, a MEAL that saves you later. Wood is a wall tonight or a bigger camp tomorrow.
+
+Weather matters: rain squalls roll in, grey the sky and ring the puddles — the
+HUD always names the weather and the hour.
 
 ## Controls
 
-| Key | Action |
+| Input | Action |
 | --- | --- |
-| WASD / arrows | Move |
-| Shift | Sprint |
-| E (hold) | Gather |
-| Mouse + click / Space | Aim and swing the axe |
-| B | Build mode (1–4 pick a recipe, click to place) |
-| C | Cook at a campfire |
-| F | Eat selected food |
-| 1–6 | Select hotbar slot |
+| WASD / arrow keys | Move |
+| Shift | Sprint (hunger drains faster) |
+| Mouse | Aim |
+| Click / Space | Swing the axe |
+| E | Gather the nearest node |
+| B | Open/close the build bar |
+| Tab | Cycle the building while the bar is open |
+| 1–6 / mouse wheel | Choose an inventory slot |
+| F | Eat the selected food (berries in slot 3, cooked meal in slot 6) |
+| C | Cook 2 berries into a meal at a campfire |
 | Enter / click | Start |
-| Esc | Pause / close build mode |
-| R | Retry after death |
+| R | Retry after the isle keeps you |
 
 ## Running it
 
-```sh
-node serve.ts   # http://localhost:8080
-```
+The game is static files under `game/` with no build step and no network use:
+serve `game/` with any static server (or `node serve.ts` for the bundled dev
+server on http://localhost:8080) and open it in a desktop browser.
 
-Screenshots are real renders of the game's own code, staged deterministically
-with `?shot=cover|build|night|dawn&seed=1` (see `shots.json`).
+`main.ts` is the hand-in program: it copies `game/` and `screenshots/` to the
+output directory and writes `dossier.json` with the kit's `buildDossier`
+(`vendor/makefun-game.ts`, copied from the kit unchanged).
 
-## Files
+## Layout
 
-- `game/index.html` — the page
-- `game/src/config.js` — balance and tuning
-- `game/src/main.js` — boot, loop, state machine
-- `game/src/world.js` — island, nodes, structures, clock
-- `game/src/player.js` — Wren: movement, animation, health, hunger
-- `game/src/creatures.js` — Gloom Hound AI
-- `game/src/gathering.js` — harvesting, pickup labels, inventory
-- `game/src/building.js` — build bar, ghost, placement, cooking
-- `game/src/combat.js` — axe swing, knockback, damage numbers
-- `game/src/render.js` — world, character, creature, lighting, weather
-- `game/src/hud.js` — bars, dial, hotbar, banners
-- `game/src/audio.js` — WebAudio synth effects
-- `game/src/input.js` — keyboard + mouse
-- `game/src/shots.js` — deterministic screenshot staging
-- `game/src/random.js` — seeded RNG
-- `main.ts` — the make.fun entry program
+- `game/src/config.js` — balance, costs, colours
+- `game/src/world.js` — the island, its nodes, structures and the day/night clock
+- `game/src/player.js` — Wren: movement, health and hunger
+- `game/src/creatures.js` — Gloom Hound and Tusk Boar behaviour
+- `game/src/gathering.js` — the six-slot inventory, harvesting, eating, cooking
+- `game/src/building.js` — build bar, ghost preview, placement, structure effects
+- `game/src/combat.js` — the axe swing, sparks and damage numbers
+- `game/src/weather.js` — clear spells and rain squalls
+- `game/src/effects.js` — pickup labels, particles, embers, ripples
+- `game/src/render.js` — world drawing, firelight, flicker and long shadows
+- `game/src/hud.js` — health/hunger bars, day dial, weather badge, hotbar, banners
+- `game/src/audio.js` — WebAudio-synthesized sound, no audio files
+- `game/src/input.js` — keyboard and mouse
+- `game/src/shots.js` — the deterministic `?shot=` scenes behind the screenshots
+
+## License
+
+MIT — see `LICENSE`.

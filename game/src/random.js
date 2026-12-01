@@ -1,14 +1,24 @@
-// random.js — tiny seeded RNG so the island and every ?shot= scene stage
-// the same way on every load. No Math.random in world generation.
-export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0; a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+// random.js — a tiny seeded RNG so the island, the weather and every screenshot
+// scene are the same on every run for a given seed (the shots depend on it).
+
+export function makeRng(seed) {
+  let s = (seed >>> 0) || 1;
+  return function rng() {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >> 17;
+    s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
   };
 }
-export function pick(rng, arr) { return arr[Math.floor(rng() * arr.length)]; }
-export function range(rng, lo, hi) { return lo + rng() * (hi - lo); }
-export function rangeInt(rng, lo, hi) { return lo + Math.floor(rng() * (hi - lo + 1)); }
+
+export function randRange(rng, lo, hi) {
+  return lo + rng() * (hi - lo);
+}
+
+export function randInt(rng, lo, hi) {
+  return Math.floor(randRange(rng, lo, hi + 1));
+}
+
+export function pick(rng, list) {
+  return list[Math.floor(rng() * list.length) % list.length];
+}

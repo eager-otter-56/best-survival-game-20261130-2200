@@ -1,62 +1,53 @@
-// building.js — the build bar, ghost preview, placement, and what each
-// structure does. One clear job: turn resources into shelter.
-import { CONFIG, RECIPES } from './config.js';
-import { addStructure, structuresNear } from './world.js';
-import { invHas, invSpend, addLabel } from './gathering.js';
+// building.js — turning gathered things into safety: the build bar, the ghost
+// preview that follows the mouse, placement with costs deducted on screen, and
+// what each structure does once it stands (light, blocking, spikes, carried torch).
 
-export function buildCost(kind) {
-  return RECIPES.find((r) => r.key === kind).cost;
-}
-export function costText(cost) {
-  return Object.entries(cost).map(([k, v]) => `${v} ${k.toUpperCase()}`).join(' + ');
-}
+import { BUILDINGS } from './config.js';
+import { addStructure } from './world.js';
+import { canAfford, spendItems } from './gathering.js';
+import { burst, addLabel } from './effects.js';
 
-export function updateBuilding(G, dt) {
-  const input = G.input;
-  if (input.pressed('KeyB') && G.state === 'play') {
-    G.buildMode = !G.buildMode;
-    if (G.buildMode) G.buildSel = 0;
-  }
-  if (!G.buildMode) return;
-  if (input.pressed('Digit1')) G.buildSel = 0;
-  if (input.pressed('Digit2')) G.buildSel = 1;
-  if (input.pressed('Digit3')) G.buildSel = 2;
-  if (input.pressed('Digit4')) G.buildSel = 3;
-  // Ghost follows the mouse in world space, snapped near the player.
-  const recipe = RECIPES[G.buildSel];
-  const wx = input.mouseWorldX, wy = input.mouseWorldY;
-  const dist = Math.hypot(wx - G.player.x, wy - G.player.y);
-  G.ghost = { kind: recipe.key, x: wx, y: wy, ok: dist < 260 && invHas(G.inv, recipe.cost) && !tooClose(G.world, wx, wy, recipe.key) };
-  if (input.clicked && G.ghost.ok) {
-    if (invSpend(G.inv, recipe.cost)) {
-      addStructure(G.world, recipe.key, wx, wy);
-      G.stats.built++;
-      G.audio.build();
-      addLabel(G.labels, wx, wy - 60, `${recipe.name} BUILT`, '#a8e6a1');
-    }
-  }
-  if (input.pressed('Escape')) G.buildMode = false;
+export function createBuildState() {
+  return { open: false, choice: 0, ghostX: 0, ghostY: 0, ghostValid: true };
 }
 
-function tooClose(world, x, y, kind) {
-  for (const s of world.structures) {
-    if (Math.hypot(s.x - x, s.y - y) < (kind === 'wall' ? 52 : 84)) return true;
-  }
-  return false;
+export function currentBuilding(build) {
+  return BUILDINGS[build.choice % BUILDINGS.length];
 }
 
-// Cooking: 2 berries -> 1 cooked meal, at a lit campfire. Press C near one.
-export function updateCooking(G) {
-  const input = G.input;
-  if (G.state !== 'play' || !input.pressed('KeyC')) return;
-  const fires = structuresNear(G.world, G.player.x, G.player.y, 170, 'campfire');
-  if (!fires.length) return;
-  if (!invSpend(G.inv, CONFIG.cookCost)) {
-    addLabel(G.labels, G.player.x, G.player.y - 80, 'NEED 2 BERRIES', '#ff9a8a');
-    return;
+export function costText(b) {
+  return Object.entries(b.cost).map(([id, n]) => `${n} ${id.toUpperCase()}`).join(' + ');
+}
+
+export function updateGhost(state) {
+  const build = state.build;
+  build.ghostX = state.input.mouseWorldX;
+  build.ghostY = state.input.mouseWorldY;
+  const b = currentBuilding(build);
+  build.ghostValid = canAfford(state.inventory, b.cost)
+    && Math.hypot(build.ghostX - state.player.x, build.ghostY - state.player.y) < 260;
+}
+
+export function tryPlace(state) {
+  const build = state.build;
+  if (!build.open) return false;
+  updateGhost(state);
+  const b = currentBuilding(build);
+  if (!build.ghostValid) { state.audio.deny(); return false; }
+  if (!spendItems(state.inventory, b.cost)) { state.audio.deny(); return false; }
+  if (b.id === 'torchpost' && state.inventory.counts.torch >= 0) {
+    // a placed torch post stands in the world; the build also lights the player
+    state.player.hasTorch = true;
   }
-  G.inv.meal++;
-  G.audio.cook();
-  addLabel(G.labels, fires[0].x, fires[0].y - 90, '+1 COOKED MEAL', '#ffb347');
-  G.stats.cooked++;
+  addStructure(state.world, b.id, build.ghostX, build.ghostY);
+  state.builtCount += 1;
+  burst(state.fx, build.ghostX, build.ghostY - 8, { count: 12, color: '#d8b988', speed: 120, size: 3.4, life: 0.5, gravity: 260 });
+  addLabel(state.fx, build.ghostX, build.ghostY - 54, `${b.label} BUILT!`, '#b6ffb0');
+  state.audio.build();
+  return true;
+}
+
+export function cycleBuilding(state, dir) {
+  state.build.choice = (state.build.choice + dir + BUILDINGS.length) % BUILDINGS.length;
+  state.audio.tick();
 }

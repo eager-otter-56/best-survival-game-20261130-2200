@@ -1,127 +1,77 @@
-// player.js — Wren: movement, animation states, health and hunger.
-// One job: everything about the one character the player controls.
-import { CONFIG, clamp, hungerDrainRate, phaseAt } from './config.js';
-import { campfireNear } from './world.js';
+// player.js — Wren, the shipwrecked keeper. One clear job: movement,
+// animation state, health and hunger, and eating.
+import { CONFIG } from './config.js';
+import { isNight } from './world.js';
 
 export function createPlayer(x, y) {
   return {
-    x, y, vx: 0, vy: 0,
-    face: 1, // -1 left, 1 right
-    aim: 0, // radians toward the mouse
-    anim: 'idle', // idle | walk | chop | mine | eat | hurt | build
-    animT: 0,
-    walkCycle: 0,
-    health: 100,
-    hunger: 100,
-    selected: 0,
-    swingT: 0,
-    swingCd: 0,
-    gatherCd: 0,
-    eatCd: 0,
-    hurtT: 0,
-    invulnT: 0,
-    sprinting: false,
-    moving: false,
-    dead: false,
+    x, y, vx: 0, vy: 0, facing: 1, // 1 right, -1 left
+    moving: false, sprinting: false,
+    walkPhase: 0, chopTimer: 0, eatTimer: 0, hurtTimer: 0, swingTimer: 0,
+    health: 100, hunger: 100, dead: false,
+    gatherTarget: null, gatherProgress: 0,
   };
 }
 
-export function updatePlayer(state, input, dt) {
-  const p = state.player;
-  const w = state.world;
+export function updatePlayer(p, input, world, t, dt, audio) {
   if (p.dead) return;
-  p.swingCd = Math.max(0, p.swingCd - dt);
-  p.gatherCd = Math.max(0, p.gatherCd - dt);
-  p.eatCd = Math.max(0, p.eatCd - dt);
-  p.hurtT = Math.max(0, p.hurtT - dt);
-  p.invulnT = Math.max(0, p.invulnT - dt);
-  p.animT += dt;
-
-  // Movement.
-  let ax = input.axisX();
-  let ay = input.axisY();
-  const len = Math.hypot(ax, ay);
-  if (len > 0) { ax /= len; ay /= len; }
-  p.sprinting = input.sprinting() && len > 0 && p.hunger > 1;
-  const speed = p.sprinting ? CONFIG.player.sprintSpeed : CONFIG.player.walkSpeed;
-  p.vx = ax * speed;
-  p.vy = ay * speed;
-  p.moving = len > 0;
-  p.x = clamp(p.x + p.vx * dt, 60, w.width - 60);
-  p.y = clamp(p.y + p.vy * dt, 60, w.height - 60);
-  if (ax !== 0) p.face = ax > 0 ? 1 : -1;
-  if (p.moving) p.walkCycle += dt * (p.sprinting ? 11 : 8);
-  // Aim follows the mouse in world space.
-  const cam = state.camera;
-  const mx = cam.x + input.mouseX, my = cam.y + input.mouseY;
-  p.aim = Math.atan2(my - p.y, mx - p.x);
-
-  // Animation state (hurt overrides, then swing/chop/eat, then walk/idle).
-  if (p.hurtT > 0) p.anim = 'hurt';
-  else if (p.swingT > 0) p.anim = p.swingAnim || 'chop';
-  else if (p.eatT > 0) p.anim = 'eat';
-  else p.anim = p.moving ? 'walk' : 'idle';
-  if (p.swingT > 0) p.swingT -= dt;
-  if (p.eatT > 0) p.eatT -= dt;
-
-  // Hunger drains with the clock; sprinting and night cost more.
-  let drain = hungerDrainRate(w.time);
-  if (p.sprinting) drain += CONFIG.player.sprintHungerPerSec;
-  p.hunger = clamp(p.hunger - drain * dt, 0, 100);
-  // Starving hurts; resting by a lit campfire heals.
-  if (p.hunger <= 0) {
-    p.health = clamp(p.health - CONFIG.survival.starveHealthPerSec * dt, 0, 100);
-  } else if (campfireNear(w, p.x, p.y, CONFIG.survival.campfireRegenRadius)) {
-    p.health = clamp(p.health + CONFIG.survival.campfireRegenPerSec * dt, 0, 100);
+  let mx = 0, my = 0;
+  if (input.down('KeyW') || input.down('ArrowUp')) my -= 1;
+  if (input.down('KeyS') || input.down('ArrowDown')) my += 1;
+  if (input.down('KeyA') || input.down('ArrowLeft')) mx -= 1;
+  if (input.down('KeyD') || input.down('ArrowRight')) mx += 1;
+  const len = Math.hypot(mx, my) || 1;
+  p.sprinting = (input.down('ShiftLeft') || input.down('ShiftRight')) && (mx || my) && p.hunger > 2;
+  const speed = p.sprinting ? CONFIG.playerSprint : CONFIG.playerSpeed;
+  p.moving = !!(mx || my);
+  p.vx = (mx / len) * speed; p.vy = (my / len) * speed;
+  if (mx) p.facing = mx > 0 ? 1 : -1;
+  let nx = p.x + p.vx * dt, ny = p.y + p.vy * dt;
+  // Stay on the island, out of the pond, and out of log walls.
+  nx = Math.max(70, Math.min(CONFIG.worldW - 70, nx));
+  ny = Math.max(70, Math.min(CONFIG.worldH - 70, ny));
+  if (Math.hypot(nx - world.pond.x, ny - world.pond.y) < world.pond.r + 14) {
+    const a = Math.atan2(ny - world.pond.y, nx - world.pond.x);
+    nx = world.pond.x + Math.cos(a) * (world.pond.r + 14);
+    ny = world.pond.y + Math.sin(a) * (world.pond.r + 14);
   }
-  if (p.health <= 0 && !p.dead) {
-    p.dead = true;
-    p.anim = 'hurt';
+  for (const s of world.structures) {
+    if (s.kind !== 'wall') continue;
+    const d = Math.hypot(nx - s.x, ny - s.y);
+    if (d < 46) { const a = Math.atan2(ny - s.y, nx - s.x); nx = s.x + Math.cos(a) * 46; ny = s.y + Math.sin(a) * 46; }
+  }
+  p.x = nx; p.y = ny;
+  if (p.moving) p.walkPhase += dt * (p.sprinting ? 11 : 8);
+  // Hunger drains over time; faster at night and while sprinting.
+  let drain = isNight(t) ? CONFIG.hungerDrainNight : CONFIG.hungerDrainDay;
+  if (p.sprinting) drain += CONFIG.hungerDrainSprint;
+  p.hunger = Math.max(0, p.hunger - drain * dt);
+  if (p.hunger <= 0) p.health = Math.max(0, p.health - CONFIG.starveHealthDrain * dt);
+  // Resting by a lit campfire slowly restores health.
+  const nearFire = world.structures.some((s) => s.kind === 'campfire' && Math.hypot(s.x - p.x, s.y - p.y) < 190);
+  if (nearFire && p.health > 0) p.health = Math.min(100, p.health + CONFIG.campfireHeal * dt);
+  if (p.health <= 0 && !p.dead) { p.dead = true; audio.death(); }
+  for (const k of ['chopTimer', 'eatTimer', 'hurtTimer', 'swingTimer']) {
+    if (p[k] > 0) p[k] -= dt;
   }
 }
 
-export function hurtPlayer(state, amount) {
-  const p = state.player;
-  if (p.dead || p.invulnT > 0) return false;
-  p.health = clamp(p.health - amount, 0, 100);
-  p.hurtT = 0.45;
-  p.invulnT = 0.7;
-  state.flash = 0.85;
-  state.shake = 7;
+export function hurtPlayer(p, amount) {
+  if (p.dead || p.hurtTimer > 0.4) return false;
+  p.health = Math.max(0, p.health - amount);
+  p.hurtTimer = 0.6;
   if (p.health <= 0) p.dead = true;
   return true;
 }
 
-export function eatSelected(state) {
-  const p = state.player;
-  if (p.eatCd > 0 || p.dead) return false;
-  const slot = CONFIG.inventorySlots[p.selected];
-  if (slot === 'berries' && state.inv.berries > 0) {
-    state.inv.berries -= 1;
-    p.hunger = clamp(p.hunger + CONFIG.survival.berryHunger, 0, 100);
-  } else if (slot === 'meal' && state.inv.meal > 0) {
-    state.inv.meal -= 1;
-    p.hunger = clamp(p.hunger + CONFIG.survival.mealHunger, 0, 100);
-    p.health = clamp(p.health + CONFIG.survival.mealHealth, 0, 100);
-  } else {
-    return false;
-  }
-  p.eatCd = CONFIG.player.eatCooldown;
-  p.eatT = 0.6;
-  p.animT = 0;
-  state.labels.push({ x: p.x, y: p.y - 70, text: '+HUNGER', color: '#ffd94a', t: 0 });
+export function eatSelected(p, inv, audio) {
+  const slot = inv.selected;
+  const item = slot === 5 ? 'meal' : slot === 2 ? 'berries' : null;
+  if (!item || (inv[item] || 0) <= 0) return false;
+  if (item === 'meal' && p.hunger >= 100) return false;
+  inv[item]--;
+  p.hunger = Math.min(100, p.hunger + (item === 'meal' ? CONFIG.mealHunger : CONFIG.berryHunger));
+  p.eatTimer = 0.55;
+  audio.eat();
   return true;
-}
-
-export function cookMeal(state) {
-  const p = state.player;
-  if (state.inv.berries < CONFIG.cookCostBerries) return false;
-  state.inv.berries -= CONFIG.cookCostBerries;
-  state.inv.meal += 1;
-  state.labels.push({ x: p.x, y: p.y - 70, text: '+1 COOKED MEAL', color: '#ffb347', t: 0 });
-  return true;
-}
-
-export function phaseLabel(world) {
-  return `DAY ${world.day} — ${phaseAt(world.time).name}`;
 }

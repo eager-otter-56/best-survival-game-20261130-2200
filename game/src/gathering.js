@@ -1,53 +1,60 @@
-// gathering.js — node harvesting, pickup labels, inventory counts.
-// One job: turning trees, bushes, rocks and reeds into inventory.
-import { CONFIG, dist } from './config.js';
-import { nearestNode } from './world.js';
-import { sfx } from './audio.js';
+// gathering.js — harvesting nodes and the inventory. One clear job: turn
+// "press E near a node" into resources, floating labels, and a hotbar.
+import { CONFIG, SLOT_ORDER } from './config.js';
+import { nearestNode, nodeYield, nodeLabel } from './world.js';
 
-export function tryGather(state) {
-  const p = state.player;
-  if (p.gatherCd > 0 || p.dead) return false;
-  const node = nearestNode(state.world, p.x, p.y, CONFIG.player.gatherRange + 40);
-  if (!node) return false;
-  const def = CONFIG.nodes[node.type];
-  node.hp -= 1;
-  p.gatherCd = CONFIG.player.gatherCooldown;
-  p.swingT = 0.35;
-  p.swingAnim = node.type === 'rock' ? 'mine' : 'chop';
-  p.animT = 0;
-  p.aim = Math.atan2(node.y - p.y, node.x - p.x);
-  state.inv[def.yield] += def.perHit;
-  state.labels.push({
-    x: node.x, y: node.y - 40,
-    text: `+${def.perHit} ${def.label}`, color: '#ffe9a8', t: 0,
-  });
-  for (let i = 0; i < 7; i++) {
-    state.particles.push({
-      x: node.x, y: node.y - 10, vx: (Math.random() - 0.5) * 140,
-      vy: -40 - Math.random() * 90, t: 0, life: 0.6,
-      color: node.type === 'pine' ? '#8a6a3b' : node.type === 'berry' ? '#e84a5f' : '#b8b8c0',
-      size: 3 + Math.random() * 3,
-    });
-  }
-  if (node.type === 'rock') sfx.mine(); else sfx.chop();
-  sfx.pickup();
+export function createInventory() {
+  const inv = { wood: 0, stone: 0, berries: 0, fibre: 0, torch: 0, meal: 0, selected: 0 };
+  return inv;
+}
+export function invCount(inv, item) { return inv[item] || 0; }
+export function invHas(inv, cost) {
+  return Object.entries(cost).every(([k, v]) => (inv[k] || 0) >= v);
+}
+export function invSpend(inv, cost) {
+  if (!invHas(inv, cost)) return false;
+  for (const [k, v] of Object.entries(cost)) inv[k] -= v;
   return true;
 }
 
-export function updateLabels(state, dt) {
-  for (const l of state.labels) { l.t += dt; l.y -= 26 * dt; }
-  state.labels = state.labels.filter((l) => l.t < 1.4);
-  for (const d of state.dmgNums) { d.t += dt; d.y -= 34 * dt; }
-  state.dmgNums = state.dmgNums.filter((d) => d.t < 0.9);
-  for (const pt of state.particles) {
-    pt.t += dt;
-    pt.x += pt.vx * dt;
-    pt.y += pt.vy * dt;
-    pt.vy += 160 * dt;
-  }
-  state.particles = state.particles.filter((pt) => pt.t < pt.life);
+export function createLabels() { return []; }
+export function addLabel(labels, x, y, text, color) {
+  labels.push({ x, y, text, color: color || '#ffe9a8', t: 0, life: 1.4 });
+}
+export function updateLabels(labels, dt) {
+  for (const l of labels) { l.t += dt; l.y -= 34 * dt; }
+  return labels.filter((l) => l.t < l.life);
 }
 
-export function inventoryTotal(inv) {
-  return inv.wood + inv.stone + inv.berries + inv.fibre + inv.torch + inv.meal;
+export function updateGathering(G, dt) {
+  const p = G.player, input = G.input;
+  if (p.dead || G.state !== 'play') return;
+  const node = nearestNode(G.world, p.x, p.y, CONFIG.gatherRange);
+  G.nearNode = node;
+  if (node && (input.down('KeyE'))) {
+    if (p.gatherTarget !== node) { p.gatherTarget = node; p.gatherProgress = 0; }
+    p.gatherProgress += dt;
+    p.chopTimer = Math.max(p.chopTimer, 0.12);
+    if (p.gatherProgress >= CONFIG.gatherTime) {
+      p.gatherProgress = 0;
+      const item = nodeYield(node.type);
+      G.inv[item] += CONFIG.gatherYield;
+      node.hits++;
+      if (node.hits >= node.maxHits) node.depleted = true;
+      addLabel(G.labels, node.x, node.y - 70, `+${CONFIG.gatherYield} ${item.toUpperCase()}`, '#ffe9a8');
+      G.audio.chop();
+      G.stats.gathered++;
+    }
+  } else {
+    p.gatherTarget = null; p.gatherProgress = 0;
+  }
+  // Mouse click on a node walks the chop too (click = gather when close).
+  if (input.clicked && node && !G.buildMode) {
+    p.gatherTarget = node; p.gatherProgress = CONFIG.gatherTime * 0.4;
+  }
+}
+
+export function gatherHint(node) {
+  if (!node) return '';
+  return `E — GATHER ${nodeLabel(node.type)}`;
 }

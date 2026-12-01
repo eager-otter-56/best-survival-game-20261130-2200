@@ -1,318 +1,308 @@
-// hud.js — health/hunger bars, sun/moon dial, hotbar, build bar, banners.
-// One job: every readout, drawn in the same wood-sign art as the world.
-import { CONFIG, phaseAt, clamp } from './config.js';
-import { recipeCostText, canAfford } from './building.js';
+// hud.js — the wood-sign HUD: health and hunger bars, the sun/moon dial,
+// the hotbar, the build bar, and the banners. One clear job: everything the
+// player reads that is not the world itself. Big, labelled, high contrast.
+import { CONFIG, RECIPES, SLOT_ORDER, ITEM_DEFS } from './config.js';
+import { phaseName } from './world.js';
+import { costText } from './building.js';
 
 function woodPanel(ctx, x, y, w, h) {
-  ctx.fillStyle = '#7a5a30';
-  ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
-  ctx.fillStyle = '#a87c4a';
+  ctx.fillStyle = '#7a5230';
   ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = '#5d3f22';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
-}
-
-function drawHeart(ctx, x, y, size, color) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(size / 16, size / 16);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(0, 5);
-  ctx.bezierCurveTo(-9, -3, -5, -10, 0, -4);
-  ctx.bezierCurveTo(5, -10, 9, -3, 0, 5);
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawDrumstick(ctx, x, y, size) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(-0.6);
-  ctx.fillStyle = '#c98a4a';
-  ctx.beginPath(); ctx.ellipse(0, 0, size * 0.5, size * 0.38, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#f0e0c0';
-  ctx.lineWidth = size * 0.16;
-  ctx.beginPath(); ctx.moveTo(size * 0.4, size * 0.2); ctx.lineTo(size * 0.9, size * 0.6); ctx.stroke();
-  ctx.fillStyle = '#f0e0c0';
-  ctx.beginPath(); ctx.arc(size * 0.95, size * 0.65, size * 0.16, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-}
-
-function drawBar(ctx, x, y, w, h, value, color, bg, label, icon, pulse) {
-  woodPanel(ctx, x, y, w, h + 22);
-  ctx.font = 'bold 15px Georgia, serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff3d0';
-  ctx.fillText(label, x + 34, y + 11);
-  if (icon === 'heart') drawHeart(ctx, x + 18, y + 11, 18, '#ff5a5a');
-  else drawDrumstick(ctx, x + 16, y + 8, 14);
-  // Bar track.
-  ctx.fillStyle = bg;
-  ctx.fillRect(x + 8, y + 24, w - 16, h - 6);
-  const frac = clamp(value / 100, 0, 1);
-  const pulseScale = pulse ? 1 + Math.sin(Date.now() / 120) * 0.08 : 1;
-  ctx.fillStyle = color;
-  ctx.fillRect(x + 8, y + 24, (w - 16) * frac * pulseScale, h - 6);
-  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x + 8, y + 24, w - 16, h - 6);
-  // Numeric value, right aligned.
-  ctx.font = 'bold 17px Georgia, serif';
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = '#8f6238';
+  ctx.fillRect(x + 4, y + 4, w - 8, h - 8);
+  ctx.strokeStyle = '#5d3d22';
   ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(20,16,8,0.8)';
-  const txt = String(Math.round(value));
-  ctx.strokeText(txt, x + w - 10, y + 12);
-  ctx.fillText(txt, x + w - 10, y + 12);
-  ctx.textAlign = 'left';
+  ctx.strokeRect(x, y, w, h);
+  ctx.strokeStyle = 'rgba(255,220,160,0.35)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + 6, y + 6, w - 12, h - 12);
 }
 
-export function drawHud(ctx, state) {
-  const W = CONFIG.canvasWidth;
-  const p = state.player;
-  // Top-left: HEALTH + HUNGER in wood-sign panels.
-  drawBar(ctx, 18, 16, 300, 22, p.health, '#d9382b', '#4a1410', 'HEALTH', 'heart', false);
-  const lowHunger = p.hunger < 50;
-  drawBar(ctx, 18, 66, 300, 22, p.hunger, '#e8a020', '#4a2e08', 'HUNGER', 'drumstick', lowHunger);
+export function drawHUD(ctx, G) {
+  const p = G.player;
+  // --- Top-left: HEALTH and HUNGER, big and labelled. ---
+  woodPanel(ctx, 18, 16, CONFIG.hudBarW + 96, 108);
+  drawBar(ctx, 30, 28, 'HEALTH', p.health, '#d23b2e', '#ff6b5e', 'heart', G);
+  const lowHunger = p.hunger < 45;
+  const pulse = lowHunger ? 0.6 + 0.4 * Math.sin(G.animT * 6) : 1;
+  ctx.globalAlpha = pulse;
+  drawBar(ctx, 30, 70, 'HUNGER', p.hunger, '#e08a1e', '#ffb347', 'drumstick', G);
+  ctx.globalAlpha = 1;
   if (lowHunger) {
+    ctx.fillStyle = '#ff3b2d';
+    ctx.font = 'bold 20px Arial, sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText('! EAT — PRESS F !', 30, 140);
+  }
+  // --- Top-right: sun/moon dial + day label. ---
+  drawDial(ctx, G);
+  // --- Bottom-centre: 6-slot hotbar. ---
+  drawHotbar(ctx, G);
+  // --- Build bar sits ABOVE the hotbar, never overlapping it. ---
+  if (G.buildMode) drawBuildBar(ctx, G);
+  // --- Context hint: gather prompt near the bottom, above the hotbar. ---
+  if (G.state === 'play' && G.nearNode && !G.buildMode) {
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = 'bold 22px Arial, sans-serif';
+    const txt = `E — GATHER ${G.nearNode.type.toUpperCase()}`;
+    const w = ctx.measureText(txt).width + 36;
+    woodPanel(ctx, 640 - w / 2, 800 - 196, w, 40);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillText(txt, 640, 800 - 176);
+  }
+  // --- Dawn banner, high on the screen so it never covers Wren. ---
+  if (G.bannerT > 0) {
+    const a = Math.min(1, G.bannerT);
     ctx.save();
-    ctx.font = 'bold 15px Georgia, serif';
-    ctx.fillStyle = Math.sin(Date.now() / 150) > 0 ? '#ff6a4a' : '#ffd94a';
-    ctx.textAlign = 'left';
-    ctx.fillText('! HUNGRY — EAT (F) !', 18, 122);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(20,16,8,0.55)';
+    ctx.fillRect(0, 140, 1280, 100);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.font = 'bold 52px Georgia, serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(G.bannerText, 640, 176);
+    ctx.fillStyle = '#ffd23d';
+    ctx.font = 'bold 26px Arial, sans-serif';
+    ctx.fillText(G.bannerSub, 640, 218);
     ctx.restore();
   }
-  drawDial(ctx, state);
-  drawHotbar(ctx, state);
-  if (state.buildMode) drawBuildBar(ctx, state);
-  drawHints(ctx, state);
-  drawBanner(ctx, state);
 }
 
-function drawDial(ctx, state) {
-  const W = CONFIG.canvasWidth;
-  const cx = W - 110, cy = 56, r = 34;
-  const phase = phaseAt(state.world.time);
-  // Dial face.
-  ctx.fillStyle = 'rgba(20,16,8,0.55)';
-  ctx.beginPath(); ctx.arc(cx, cy, r + 8, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = phase.name === 'NIGHT' ? '#1a2440' : '#ffe9a8';
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-  // Sun/moon marker travelling the dial.
-  const frac = state.world.time / CONFIG.cycleSeconds;
-  const a = Math.PI + frac * Math.PI;
-  const mx = cx + Math.cos(a) * r * 0.82;
-  const my = cy + Math.sin(a) * r * 0.82;
-  if (phase.name === 'NIGHT') {
-    ctx.fillStyle = '#f0ead0';
-    ctx.beginPath(); ctx.arc(mx, my, 11, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#1a2440';
-    ctx.beginPath(); ctx.arc(mx + 5, my - 3, 9, 0, Math.PI * 2); ctx.fill();
+function drawBar(ctx, x, y, label, value, color, light, icon, G) {
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  // Drawn icon (heart / drumstick) — no emoji, so it renders anywhere.
+  ctx.save();
+  ctx.translate(x + 11, y + 2);
+  if (icon === 'heart') {
+    ctx.fillStyle = '#ff5a4a';
+    ctx.beginPath();
+    ctx.moveTo(0, 7);
+    ctx.bezierCurveTo(-11, -3, -7, -11, 0, -5);
+    ctx.bezierCurveTo(7, -11, 11, -3, 0, 7);
+    ctx.fill();
   } else {
-    ctx.fillStyle = '#ff9a2a';
-    ctx.beginPath(); ctx.arc(mx, my, 11, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ff9a2a';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#c98a4b';
+    ctx.beginPath(); ctx.arc(-2, -2, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#f2e3c9'; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(3, 3); ctx.lineTo(10, 10); ctx.stroke();
+    ctx.fillStyle = '#f2e3c9';
+    ctx.beginPath(); ctx.arc(11, 11, 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  ctx.font = 'bold 22px Arial, sans-serif';
+  ctx.fillStyle = '#ffe9a8';
+  ctx.fillText(label, x + 26, y + 2);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 24px Arial, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(String(Math.round(value)), x + CONFIG.hudBarW + 66, y + 2);
+  ctx.textAlign = 'left';
+  // Bar track.
+  ctx.fillStyle = '#2e2113';
+  ctx.fillRect(x, y + 14, CONFIG.hudBarW, CONFIG.hudBarH - 8);
+  // Fill.
+  const w = Math.max(0, (value / 100) * CONFIG.hudBarW);
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 2, y + 16, Math.max(0, w - 4), CONFIG.hudBarH - 12);
+  ctx.fillStyle = light;
+  ctx.fillRect(x + 2, y + 16, Math.max(0, w - 4), 6);
+  ctx.strokeStyle = '#2e2113';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(x, y + 14, CONFIG.hudBarW, CONFIG.hudBarH - 8);
+  // Tick marks every 25.
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+  ctx.lineWidth = 2;
+  for (let i = 1; i < 4; i++) {
+    ctx.beginPath(); ctx.moveTo(x + (CONFIG.hudBarW / 4) * i, y + 14); ctx.lineTo(x + (CONFIG.hudBarW / 4) * i, y + CONFIG.hudBarH + 6); ctx.stroke();
+  }
+}
+
+function drawDial(ctx, G) {
+  const cx = 1196, cy = 62, r = 38;
+  woodPanel(ctx, cx - 134, 12, 176, 100);
+  ctx.fillStyle = '#1d2b4a';
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  // Dial arc: sun by day, moon by night.
+  const t = G.timeOfDay;
+  const ang = Math.PI * (1 - t); // sweeps left to right across the day
+  const sx = cx + Math.cos(ang) * (r - 11), sy = cy - Math.sin(ang) * (r - 11) * 0.9;
+  const night = phaseName(t) === 'NIGHT';
+  if (night) {
+    ctx.fillStyle = '#f2f4ff';
+    ctx.beginPath(); ctx.arc(sx, sy, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1d2b4a';
+    ctx.beginPath(); ctx.arc(sx + 4, sy - 2, 9, 0, Math.PI * 2); ctx.fill();
+  } else {
+    ctx.fillStyle = '#ffd23d';
+    ctx.beginPath(); ctx.arc(sx, sy, 12, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 3;
     for (let i = 0; i < 8; i++) {
-      const ra = (i / 8) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.moveTo(mx + Math.cos(ra) * 14, my + Math.sin(ra) * 14);
-      ctx.lineTo(mx + Math.cos(ra) * 18, my + Math.sin(ra) * 18);
-      ctx.stroke();
+      const a = i * Math.PI / 4;
+      ctx.beginPath(); ctx.moveTo(sx + Math.cos(a) * 15, sy + Math.sin(a) * 15); ctx.lineTo(sx + Math.cos(a) * 20, sy + Math.sin(a) * 20); ctx.stroke();
     }
   }
-  // Day + phase label under the dial.
-  ctx.font = 'bold 17px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(20,16,8,0.85)';
-  const label = `DAY ${state.world.day} — ${phase.name}`;
-  ctx.strokeText(label, cx, cy + r + 20);
-  ctx.fillStyle = '#fff3d0';
-  ctx.fillText(label, cx, cy + r + 20);
-  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffe9a8';
+  ctx.font = 'bold 20px Arial, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(`DAY ${G.day}`, cx - 72, cy - 12);
+  ctx.fillStyle = night ? '#9db4ff' : '#ffd23d';
+  ctx.fillText(phaseName(t), cx - 72, cy + 14);
 }
 
-export function drawSlotIcon(ctx, kind, x, y, size) {
-  const s = size;
+function drawHotbar(ctx, G) {
+  const slot = CONFIG.hotbarSlot, gap = 8;
+  const total = CONFIG.hotbarSlots * slot + (CONFIG.hotbarSlots - 1) * gap;
+  const x0 = (1280 - total) / 2, y0 = 800 - slot - 16;
+  for (let i = 0; i < CONFIG.hotbarSlots; i++) {
+    const x = x0 + i * (slot + gap);
+    const item = SLOT_ORDER[i];
+    const sel = G.inv.selected === i;
+    ctx.fillStyle = sel ? '#ffe9a8' : '#5d3d22';
+    ctx.fillRect(x - 3, y0 - 3, slot + 6, slot + 6);
+    woodPanel(ctx, x, y0, slot, slot);
+    drawItemIcon(ctx, item, x + slot / 2, y0 + 26);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px Arial, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(G.inv[item] || 0), x + slot / 2, y0 + slot - 16);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.font = 'bold 12px Arial, sans-serif';
+    ctx.fillText(ITEM_DEFS[item].name, x + slot / 2, y0 + slot - 34);
+    ctx.fillStyle = '#c9a86a';
+    ctx.font = 'bold 13px Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(i + 1), x + 6, y0 + 12);
+  }
+}
+
+function drawBuildBar(ctx, G) {
+  const cardW = 268, cardH = 92, gap = 12;
+  const total = RECIPES.length * cardW + (RECIPES.length - 1) * gap;
+  const x0 = (1280 - total) / 2, y0 = 800 - 66 - 16 - cardH - 14;
+  // Title strip.
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 24px Arial, sans-serif';
+  ctx.fillStyle = '#ffe9a8';
+  ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(40,25,10,0.9)';
+  ctx.strokeText('BUILD — CLICK A CARD, THEN CLICK THE GROUND  (B to close)', 640, y0 - 18);
+  ctx.fillText('BUILD — CLICK A CARD, THEN CLICK THE GROUND  (B to close)', 640, y0 - 18);
+  for (let i = 0; i < RECIPES.length; i++) {
+    const r = RECIPES[i];
+    const x = x0 + i * (cardW + gap);
+    const sel = G.buildSel === i;
+    const afford = Object.entries(r.cost).every(([k, v]) => (G.inv[k] || 0) >= v);
+    ctx.fillStyle = sel ? '#ffe9a8' : '#5d3d22';
+    ctx.fillRect(x - 3, y0 - 3, cardW + 6, cardH + 6);
+    woodPanel(ctx, x, y0, cardW, cardH);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = afford ? '#ffe9a8' : '#ff9a8a';
+    ctx.font = 'bold 24px Arial, sans-serif';
+    ctx.fillText(`${i + 1} · ${r.name}`, x + 12, y0 + 22);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px Arial, sans-serif';
+    ctx.fillText(costText(r.cost), x + 12, y0 + 52);
+    ctx.fillStyle = '#c9a86a';
+    ctx.font = 'bold 17px Arial, sans-serif';
+    ctx.fillText(r.desc, x + 12, y0 + 76);
+  }
+}
+
+export function drawItemIcon(ctx, item, x, y) {
   ctx.save();
   ctx.translate(x, y);
-  if (kind === 'wood') {
-    ctx.fillStyle = '#8a6a3b';
-    ctx.fillRect(-s * 0.32, -s * 0.12, s * 0.64, s * 0.24);
-    ctx.fillStyle = '#a87c4a';
-    ctx.beginPath(); ctx.arc(s * 0.32, 0, s * 0.12, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#5d3f22';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(s * 0.32, 0, s * 0.12, 0, Math.PI * 2); ctx.stroke();
-  } else if (kind === 'stone') {
-    ctx.fillStyle = '#8d8d94';
-    ctx.beginPath();
-    ctx.moveTo(-s * 0.3, s * 0.2); ctx.lineTo(-s * 0.2, -s * 0.28);
-    ctx.lineTo(s * 0.18, -s * 0.3); ctx.lineTo(s * 0.32, s * 0.1);
-    ctx.lineTo(s * 0.2, s * 0.26); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#b8b8c0';
-    ctx.beginPath(); ctx.moveTo(-s * 0.2, -s * 0.28); ctx.lineTo(s * 0.18, -s * 0.3); ctx.lineTo(0, -s * 0.05); ctx.closePath(); ctx.fill();
-  } else if (kind === 'berries') {
-    ctx.fillStyle = '#e84a5f';
-    for (const [bx, by] of [[-0.14, -0.08], [0.16, -0.12], [0, 0.16]]) {
-      ctx.beginPath(); ctx.arc(bx * s, by * s, s * 0.16, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.strokeStyle = '#3f7a35';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(0, -s * 0.2); ctx.lineTo(s * 0.2, -s * 0.36); ctx.stroke();
-  } else if (kind === 'fibre') {
-    ctx.strokeStyle = '#7fae4e';
-    ctx.lineWidth = 3;
-    for (let i = -1; i <= 1; i++) {
-      ctx.beginPath(); ctx.moveTo(i * s * 0.16, s * 0.3); ctx.lineTo(i * s * 0.2, -s * 0.3); ctx.stroke();
-    }
-  } else if (kind === 'torch') {
-    ctx.fillStyle = '#6b4a2b';
-    ctx.fillRect(-s * 0.05, -s * 0.1, s * 0.1, s * 0.4);
-    ctx.fillStyle = '#ff9a2a';
-    ctx.beginPath(); ctx.moveTo(0, -s * 0.42); ctx.quadraticCurveTo(s * 0.18, -s * 0.18, 0, -s * 0.06); ctx.quadraticCurveTo(-s * 0.18, -s * 0.18, 0, -s * 0.42); ctx.fill();
-    ctx.fillStyle = '#ffd94a';
-    ctx.beginPath(); ctx.arc(0, -s * 0.18, s * 0.08, 0, Math.PI * 2); ctx.fill();
-  } else if (kind === 'meal') {
-    ctx.fillStyle = '#c98a4a';
-    ctx.beginPath(); ctx.ellipse(0, 0, s * 0.32, s * 0.24, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#f0e0c0';
-    ctx.lineWidth = s * 0.08;
-    ctx.beginPath(); ctx.moveTo(s * 0.24, s * 0.12); ctx.lineTo(s * 0.5, s * 0.34); ctx.stroke();
-    ctx.fillStyle = '#f0e0c0';
-    ctx.beginPath(); ctx.arc(s * 0.52, s * 0.36, s * 0.08, 0, Math.PI * 2); ctx.fill();
+  if (item === 'wood') {
+    ctx.fillStyle = '#8a5a2b'; ctx.fillRect(-14, -6, 28, 12);
+    ctx.fillStyle = '#c9a86a'; ctx.beginPath(); ctx.arc(14, 0, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#5d3d22'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(14, 0, 3, 0, Math.PI * 2); ctx.stroke();
+  } else if (item === 'stone') {
+    ctx.fillStyle = '#8d9299';
+    ctx.beginPath(); ctx.moveTo(-14, 8); ctx.lineTo(-8, -10); ctx.lineTo(8, -12); ctx.lineTo(15, 6); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#b9bec4';
+    ctx.beginPath(); ctx.moveTo(-8, -10); ctx.lineTo(8, -12); ctx.lineTo(2, 2); ctx.closePath(); ctx.fill();
+  } else if (item === 'berries') {
+    ctx.fillStyle = '#c0392b';
+    ctx.beginPath(); ctx.arc(-6, 2, 8, 0, Math.PI * 2); ctx.arc(7, -3, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ff6b5e';
+    ctx.beginPath(); ctx.arc(-8, 0, 2.5, 0, Math.PI * 2); ctx.arc(5, -5, 2.5, 0, Math.PI * 2); ctx.fill();
+  } else if (item === 'fibre') {
+    ctx.strokeStyle = '#c9a86a'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(i * 8, 10); ctx.lineTo(i * 9, -12); ctx.stroke(); }
+  } else if (item === 'torch') {
+    ctx.fillStyle = '#6b4a2a'; ctx.fillRect(-3, -2, 6, 14);
+    ctx.fillStyle = '#ff8c1e'; ctx.beginPath(); ctx.ellipse(0, -10, 7, 11, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffd23d'; ctx.beginPath(); ctx.ellipse(0, -8, 3.5, 6, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (item === 'meal') {
+    ctx.fillStyle = '#d35400'; ctx.beginPath(); ctx.ellipse(0, 2, 13, 8, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#8a4a1a'; ctx.beginPath(); ctx.ellipse(0, -2, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffd23d'; ctx.beginPath(); ctx.arc(4, -4, 2, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
 }
 
-function drawHotbar(ctx, state) {
-  const W = CONFIG.canvasWidth, H = CONFIG.canvasHeight;
-  const slots = CONFIG.inventorySlots;
-  const slotSize = 62, gap = 10;
-  const totalW = slots.length * slotSize + (slots.length - 1) * gap;
-  const x0 = (W - totalW) / 2;
-  const y0 = H - slotSize - 16;
-  for (let i = 0; i < slots.length; i++) {
-    const kind = slots[i];
-    const x = x0 + i * (slotSize + gap);
-    const selected = state.player.selected === i;
-    ctx.fillStyle = selected ? '#ffd94a' : '#7a5a30';
-    ctx.fillRect(x - 3, y0 - 3, slotSize + 6, slotSize + 6);
-    ctx.fillStyle = selected ? '#5d4a2b' : 'rgba(20,16,8,0.72)';
-    ctx.fillRect(x, y0, slotSize, slotSize);
-    ctx.strokeStyle = selected ? '#fff3d0' : 'rgba(255,243,208,0.4)';
-    ctx.lineWidth = selected ? 3 : 1;
-    ctx.strokeRect(x + 1, y0 + 1, slotSize - 2, slotSize - 2);
-    drawSlotIcon(ctx, kind, x + slotSize / 2, y0 + 26, 40);
-    // Count, big and readable at contact-sheet size.
-    const count = state.inv[kind] || 0;
-    ctx.font = 'bold 20px Georgia, serif';
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(20,16,8,0.9)';
-    ctx.strokeText(String(count), x + slotSize - 6, y0 + slotSize - 12);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(String(count), x + slotSize - 6, y0 + slotSize - 12);
-    // Slot label + hotkey.
-    ctx.font = 'bold 11px Georgia, serif';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#fff3d0';
-    ctx.fillText(CONFIG.slotLabels[kind], x + 5, y0 + slotSize - 8);
-    ctx.font = 'bold 11px Georgia, serif';
-    ctx.fillStyle = 'rgba(255,243,208,0.65)';
-    ctx.fillText(String(i + 1), x + 5, y0 + 11);
-  }
-  ctx.textAlign = 'left';
+export function drawTitle(ctx, G) {
+  // Painted island backdrop: the world itself, dimmed.
+  ctx.fillStyle = 'rgba(10,20,12,0.55)';
+  ctx.fillRect(0, 0, 1280, 800);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffe9a8';
+  ctx.font = 'bold 96px Georgia, serif';
+  ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(40,25,10,0.9)';
+  ctx.strokeText('EMBERWAKE', 640, 210);
+  ctx.fillText('EMBERWAKE', 640, 210);
+  ctx.fillStyle = '#ffd23d';
+  ctx.font = 'bold 32px Georgia, serif';
+  ctx.fillText('One Night on Ashen Isle', 640, 286);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 24px Arial, sans-serif';
+  const lines = [
+    'Shipwrecked at dawn. Gather wood, stone, berries and fibre.',
+    'Build a campfire before dark — the Gloom Hounds come at night.',
+    'Survive the nights. Eat. Keep the fire lit.',
+  ];
+  lines.forEach((l, i) => ctx.fillText(l, 640, 360 + i * 36));
+  ctx.fillStyle = '#ffe9a8';
+  ctx.font = 'bold 22px Arial, sans-serif';
+  ctx.fillText('WASD move · Shift sprint · E gather · Click / Space swing axe', 640, 500);
+  ctx.fillText('B build · C cook at a campfire · F eat · 1–6 select · Esc pause', 640, 534);
+  const blink = 0.6 + 0.4 * Math.sin(G.animT * 4);
+  ctx.globalAlpha = blink;
+  ctx.fillStyle = '#ffd23d';
+  ctx.font = 'bold 34px Arial, sans-serif';
+  ctx.fillText('CLICK OR PRESS ENTER TO BEGIN', 640, 620);
+  ctx.globalAlpha = 1;
 }
 
-function drawBuildBar(ctx, state) {
-  const W = CONFIG.canvasWidth, H = CONFIG.canvasHeight;
-  const recipes = CONFIG.recipes;
-  const bw = 190, bh = 64, gap = 12;
-  const totalW = recipes.length * bw + (recipes.length - 1) * gap;
-  const x0 = (W - totalW) / 2;
-  const y0 = H - 62 - 16 - bh - 14;
-  ctx.font = 'bold 16px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#fff3d0';
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(20,16,8,0.85)';
-  ctx.strokeText('BUILD  —  click a recipe, then click the ground  (B to close)', W / 2, y0 - 12);
-  ctx.fillText('BUILD  —  click a recipe, then click the ground  (B to close)', W / 2, y0 - 12);
-  for (let i = 0; i < recipes.length; i++) {
-    const r = recipes[i];
-    const x = x0 + i * (bw + gap);
-    const selected = state.buildSel === i;
-    const afford = canAfford(state.inv, r.cost);
-    woodPanel(ctx, x, y0, bw, bh);
-    if (selected) {
-      ctx.strokeStyle = '#ffd94a';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(x - 3, y0 - 3, bw + 6, bh + 6);
-    }
-    ctx.fillStyle = afford ? '#fff3d0' : '#ff9a8a';
-    ctx.font = 'bold 15px Georgia, serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`${i + 1}  ${r.name}`, x + 10, y0 + 20);
-    ctx.font = 'bold 13px Georgia, serif';
-    ctx.fillStyle = afford ? '#ffe9a8' : '#ff9a8a';
-    ctx.fillText(recipeCostText(r), x + 10, y0 + 42);
-    if (!afford) {
-      ctx.fillStyle = '#ff6a5a';
-      ctx.font = 'bold 12px Georgia, serif';
-      ctx.fillText('NEED MORE', x + 10, y0 + 58);
-    }
-  }
-  ctx.textAlign = 'left';
+export function drawDead(ctx, G) {
+  ctx.fillStyle = 'rgba(8,6,10,0.78)';
+  ctx.fillRect(0, 0, 1280, 800);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ff8a7a';
+  ctx.font = 'bold 72px Georgia, serif';
+  ctx.fillText('THE ISLE KEEPS YOU', 640, 300);
+  ctx.fillStyle = '#ffe9a8';
+  ctx.font = 'bold 32px Arial, sans-serif';
+  ctx.fillText(`Nights survived: ${G.nightsSurvived}   ·   Structures built: ${G.stats.built}   ·   Hounds driven off: ${G.combat.hits}`, 640, 390);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 26px Arial, sans-serif';
+  ctx.fillText('Score = nights survived + structures built', 640, 440);
+  const blink = 0.6 + 0.4 * Math.sin(G.animT * 4);
+  ctx.globalAlpha = blink;
+  ctx.fillStyle = '#ffd23d';
+  ctx.font = 'bold 30px Arial, sans-serif';
+  ctx.fillText('PRESS R TO TRY AGAIN', 640, 520);
+  ctx.globalAlpha = 1;
 }
 
-function drawHints(ctx, state) {
-  if (state.screen !== 'play' || state.buildMode) return;
-  const W = CONFIG.canvasWidth;
-  ctx.save();
-  ctx.font = '15px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(255,243,208,0.9)';
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(20,16,8,0.7)';
-  const nearFire = state.nearFire;
-  const hint = nearFire
-    ? 'Near campfire: C to COOK 2 berries into a MEAL  •  F to eat  •  B to build'
-    : 'WASD move  •  E gather  •  Click / Space swing axe  •  B build  •  F eat  •  C cook at fire';
-  ctx.strokeText(hint, W / 2, 24);
-  ctx.fillText(hint, W / 2, 24);
-  ctx.restore();
-}
-
-function drawBanner(ctx, state) {
-  if (!state.banner || state.banner.t <= 0) return;
-  const W = CONFIG.canvasWidth;
-  const b = state.banner;
-  const alpha = Math.min(1, b.t * 2);
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  const y = 210;
-  woodPanel(ctx, W / 2 - 330, y - 46, 660, 92);
-  ctx.font = 'bold 34px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineWidth = 6;
-  ctx.strokeStyle = 'rgba(20,16,8,0.9)';
-  ctx.strokeText(b.text, W / 2, y - 12);
-  ctx.fillStyle = '#ffd94a';
-  ctx.fillText(b.text, W / 2, y - 12);
-  if (b.sub) {
-    ctx.font = 'bold 18px Georgia, serif';
-    ctx.fillStyle = '#fff3d0';
-    ctx.strokeText(b.sub, W / 2, y + 26);
-    ctx.fillText(b.sub, W / 2, y + 26);
-  }
-  ctx.restore();
+export function drawPaused(ctx) {
+  ctx.fillStyle = 'rgba(8,10,8,0.6)';
+  ctx.fillRect(0, 0, 1280, 800);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffe9a8';
+  ctx.font = 'bold 64px Georgia, serif';
+  ctx.fillText('PAUSED', 640, 380);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 26px Arial, sans-serif';
+  ctx.fillText('Esc to resume', 640, 450);
 }

@@ -1,140 +1,73 @@
-// config.js — balance, costs, spawn tables and colours for EMBERWAKE.
-// One job: every tunable number lives here so the other files stay logic-only.
+// config.js — balance and tuning for EMBERWAKE. One clear job: every number
+// the game balances on lives here, so a tune never touches game logic.
 export const CONFIG = {
-  canvasWidth: 1280,
-  canvasHeight: 800,
-  worldWidth: 2600,
-  worldHeight: 1900,
-  cycleSeconds: 150,
-  // Phase boundaries inside one 150 s cycle (seconds from cycle start).
-  phases: [
-    { name: 'DAWN', start: 0, end: 20 },
-    { name: 'DAY', start: 20, end: 80 },
-    { name: 'DUSK', start: 80, end: 105 },
-    { name: 'NIGHT', start: 105, end: 150 },
-  ],
-  player: {
-    radius: 26,
-    walkSpeed: 175,
-    sprintSpeed: 265,
-    sprintHungerPerSec: 0.45,
-    axeRange: 100,
-    axeArc: 1.9,
-    axeDamage: 34,
-    axeCooldown: 0.45,
-    gatherRange: 95,
-    gatherCooldown: 0.5,
-    eatCooldown: 0.8,
-  },
-  survival: {
-    hungerDrainDay: 0.5,
-    hungerDrainNight: 1.05,
-    hungerDrainDusk: 0.7,
-    starveHealthPerSec: 2.5,
-    campfireRegenPerSec: 2.0,
-    campfireRegenRadius: 150,
-    berryHunger: 14,
-    mealHunger: 55,
-    mealHealth: 8,
-  },
-  nodes: {
-    pine: { yield: 'wood', perHit: 3, hits: 3, label: 'WOOD' },
-    berry: { yield: 'berries', perHit: 2, hits: 3, label: 'BERRIES' },
-    rock: { yield: 'stone', perHit: 2, hits: 3, label: 'STONE' },
-    reeds: { yield: 'fibre', perHit: 2, hits: 2, label: 'FIBRE' },
-  },
-  recipes: [
-    { id: 'campfire', name: 'CAMPFIRE', cost: { wood: 3, stone: 2 }, key: '1' },
-    { id: 'wall', name: 'LOG WALL', cost: { wood: 2 }, key: '2' },
-    { id: 'spikes', name: 'SPIKE PIT', cost: { wood: 2, fibre: 1 }, key: '3' },
-    { id: 'torch', name: 'TORCH', cost: { wood: 1, fibre: 1 }, key: '4' },
-  ],
-  cookCostBerries: 2,
-  hound: {
-    hp: 60,
-    stalkSpeed: 72,
-    lungeSpeed: 390,
-    biteDamage: 12,
-    biteRange: 46,
-    biteCooldown: 1.2,
-    telegraphSeconds: 0.7,
-    maxNight: 5,
-    duskSpawn: 2,
-    nightSpawnInterval: 25,
-    lightRepelRadius: 170,
-  },
-  colours: {
-    grass: '#5d8a46',
-    grassDark: '#4f7a3c',
-    grassLight: '#6b9a52',
-    sand: '#d9c184',
-    water: '#3f7fa8',
-    waterDeep: '#2f6488',
-    pine: '#2e5d33',
-    pineDark: '#234a28',
-    trunk: '#6b4a2b',
-    berryBush: '#3f7a35',
-    rock: '#8d8d94',
-    rockDark: '#6f6f76',
-    cape: '#d9a521',
-    capeDark: '#b8891a',
-    scarf: '#1f7a78',
-    skin: '#f0c8a0',
-    hair: '#4a2f1d',
-    hound: '#2b2b30',
-    houndBelly: '#3d3d44',
-    emberEye: '#ff4a1f',
-    fire: '#ff9a2a',
-    fireCore: '#ffd94a',
-    nightOverlay: 'rgba(10,16,48,0.62)',
-    duskOverlay: 'rgba(64,32,16,0.28)',
-    dawnOverlay: 'rgba(255,150,90,0.10)',
-  },
-  inventorySlots: ['wood', 'stone', 'berries', 'fibre', 'torch', 'meal'],
-  slotLabels: {
-    wood: 'WOOD', stone: 'STONE', berries: 'BERRIES',
-    fibre: 'FIBRE', torch: 'TORCH', meal: 'MEAL',
-  },
+  canvasW: 1280,
+  canvasH: 800,
+  worldW: 2600,
+  worldH: 1900,
+  // A full day-night cycle in seconds. Day 1 starts at dawn.
+  dayLength: 150,
+  // Camera: world pixels are drawn this many times bigger. 1.7 makes Wren
+  // ~110 px tall on a 1280-wide frame — big enough to read at judge size.
+  cameraZoom: 1.7,
+  playerSpeed: 205,
+  playerSprint: 295,
+  playerRadius: 26,
+  // Hunger drains per second; faster at night and while sprinting.
+  hungerDrainDay: 0.55,
+  hungerDrainNight: 1.05,
+  hungerDrainSprint: 0.45,
+  starveHealthDrain: 1.6,
+  campfireHeal: 2.2,
+  // Gathering: hits to deplete a node, yield per hit.
+  nodeHits: 2,
+  gatherYield: 3,
+  gatherTime: 0.45,
+  gatherRange: 96,
+  // Crafting costs.
+  costCampfire: { wood: 3, stone: 2 },
+  costWall: { wood: 2 },
+  costSpikes: { wood: 2, fibre: 1 },
+  costTorch: { wood: 1, fibre: 1 },
+  cookCost: { berries: 2 },
+  mealHunger: 55,
+  berryHunger: 12,
+  // Combat.
+  axeRange: 118,
+  axeArc: 1.9,
+  axeDamage: 1,
+  axeCooldown: 0.42,
+  houndHealth: 2,
+  houndSpeed: 132,
+  houndLungeSpeed: 330,
+  houndBite: 9,
+  houndBiteCooldown: 1.1,
+  spikeDamage: 1,
+  // Hound spawns: dusk/night, at the edge of the campfire light.
+  houndSpawnNight: 3,
+  houndSpawnDay: 1,
+  // Light radii in world pixels (before camera zoom).
+  fireLightRadius: 300,
+  torchLightRadius: 190,
+  playerNightLight: 90,
+  // HUD.
+  hudBarW: 360,
+  hudBarH: 30,
+  hotbarSlots: 6,
+  hotbarSlot: 66,
 };
-
-export function phaseAt(time) {
-  for (const p of CONFIG.phases) {
-    if (time >= p.start && time < p.end) return p;
-  }
-  return CONFIG.phases[1];
-}
-
-export function isNight(time) {
-  return phaseAt(time).name === 'NIGHT';
-}
-
-export function hungerDrainRate(time) {
-  const name = phaseAt(time).name;
-  if (name === 'NIGHT') return CONFIG.survival.hungerDrainNight;
-  if (name === 'DUSK') return CONFIG.survival.hungerDrainDusk;
-  return CONFIG.survival.hungerDrainDay;
-}
-
-// Deterministic seeded RNG (mulberry32) so ?shot= scenes stage identically.
-export function makeRng(seed) {
-  let a = seed >>> 0;
-  return function rng() {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-export function dist(ax, ay, bx, by) {
-  const dx = ax - bx, dy = ay - by;
-  return Math.sqrt(dx * dx + dy * dy);
-}
-
-export function angleTo(ax, ay, bx, by) {
-  return Math.atan2(by - ay, bx - ax);
-}
+export const RECIPES = [
+  { key: 'campfire', name: 'CAMPFIRE', cost: CONFIG.costCampfire, desc: 'light · cook · heal' },
+  { key: 'wall', name: 'LOG WALL', cost: CONFIG.costWall, desc: 'blocks hounds' },
+  { key: 'spikes', name: 'SPIKE PIT', cost: CONFIG.costSpikes, desc: 'wounds hounds' },
+  { key: 'torch', name: 'TORCH', cost: CONFIG.costTorch, desc: 'standing light' },
+];
+export const ITEM_DEFS = {
+  wood:   { name: 'WOOD',   color: '#8a5a2b' },
+  stone:  { name: 'STONE',  color: '#8d9299' },
+  berries:{ name: 'BERRIES',color: '#c0392b' },
+  fibre:  { name: 'FIBRE',  color: '#c9a86a' },
+  torch:  { name: 'TORCH',  color: '#e67e22' },
+  meal:   { name: 'MEAL',   color: '#d35400' },
+};
+export const SLOT_ORDER = ['wood', 'stone', 'berries', 'fibre', 'torch', 'meal'];

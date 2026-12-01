@@ -1,1 +1,1 @@
-{"1-cover.jpg":"http://localhost:8080/index.html?shot=cover&seed=1","2-build.jpg":"http://localhost:8080/index.html?shot=build&seed=1","3-night.jpg":"http://localhost:8080/index.html?shot=night&seed=1","4-dawn.jpg":"http://localhost:8080/index.html?shot=dawn&seed=1"}
+{"1-cover.jpg":"?shot=cover&seed=1","2-build.jpg":"?shot=build&seed=1","3-night.jpg":"?shot=night&seed=1","4-dawn.jpg":"?shot=dawn&seed=1"}
